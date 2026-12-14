@@ -100,13 +100,13 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - uses: gradle/actions/setup-gradle@v3
-
       - name: APK debug
         working-directory: ${{ steps.proj.outputs.dir }}
         run: |
           chmod +x ./gradlew 2>/dev/null || true
-          if [ -f ./gradlew ]; then ./gradlew assembleDebug --no-daemon --stacktrace; else gradle assembleDebug --no-daemon --stacktrace; fi
+          if [ -f gradle.properties ]; then sed -i '/^org.gradle.jvmargs=/d;/^org.gradle.workers.max=/d' gradle.properties; fi
+          printf '\norg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8\norg.gradle.workers.max=2\n' >> gradle.properties
+          if [ -f ./gradlew ]; then ./gradlew assembleDebug --no-daemon --max-workers=2 --stacktrace; else gradle assembleDebug --no-daemon --max-workers=2 --stacktrace; fi
 
       - name: Entregar APK
         uses: actions/upload-artifact@v4
