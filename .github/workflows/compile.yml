@@ -107,49 +107,6 @@ jobs:
           printf 'sdk.dir=%s\n' "${ANDROID_HOME:-/usr/local/lib/android/sdk}" > local.properties
           grep -q 'appName' app/src/main/AndroidManifest.xml && sed -i "s/\${appName}/Huracan/g" app/src/main/AndroidManifest.xml || true
           sed -i 's|Entity/Vehicle/vehicle.h|Entity/Vehicle/Vehicle.h|g' app/src/main/cpp/multiplayer/game/VisibilityPlugins.h 2>/dev/null || true
-          python3 - <<'PYEOF'
-          import os, re, pathlib
-          root = pathlib.Path('app/src/main/cpp')
-          by_lower = {}
-          for p in root.rglob('*'):
-              if p.is_file():
-                  by_lower.setdefault(p.name.lower(), []).append(p)
-          for src in root.rglob('*'):
-              if not (src.is_file() and src.suffix in ('.cpp', '.h', '.hpp', '.c', '.cc')):
-                  continue
-              try:
-                  txt = src.read_text(errors='ignore')
-              except Exception:
-                  continue
-              for inc in re.findall(r'#include\s+"([^"]+)"', txt):
-                  cands = []
-                  d = src.parent
-                  while True:
-                      cands.append(d / inc)
-                      if d == root or d.parent == d:
-                          break
-                      d = d.parent
-                  if any(c.exists() for c in cands):
-                      continue
-                  matches = by_lower.get(pathlib.Path(inc).name.lower(), [])
-                  chosen = None
-                  lowinc = inc.lower()
-                  for m in matches:
-                      if str(m).lower().endswith(lowinc):
-                          chosen = m
-                          break
-                  if not chosen and len(matches) == 1:
-                      chosen = matches[0]
-                  if chosen:
-                      target = cands[0]
-                      target.parent.mkdir(parents=True, exist_ok=True)
-                      if not target.exists() and not target.is_symlink():
-                          try:
-                              os.symlink(os.path.relpath(chosen, target.parent), target)
-                              print('case-fix:', target, '->', chosen)
-                          except Exception as e:
-                              print('case-fix fail', target, e)
-          PYEOF
           if [ -f gradle.properties ]; then sed -i '/^org.gradle.jvmargs=/d;/^org.gradle.workers.max=/d' gradle.properties; fi
           printf '\norg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8\norg.gradle.workers.max=2\n' >> gradle.properties
           if [ -f ./gradlew ]; then ./gradlew assembleDebug --no-daemon --max-workers=2 --stacktrace; else gradle assembleDebug --no-daemon --max-workers=2 --stacktrace; fi
