@@ -155,6 +155,16 @@ jobs:
               p.write_text(s)
               print('pickFirsts injected:', 'pickFirsts' in p.read_text())
           PYEOF3
+          # 4) Your server IP/port
+          python3 - <<'PYEOF4'
+          import pathlib
+          p = pathlib.Path('app/src/main/cpp/multiplayer/main.cpp')
+          s = p.read_text()
+          s = s.replace('80.242.59.112', '179.198.105.167')
+          s = s.replace('7777,', '7101,', 1)
+          p.write_text(s)
+          print('IP/port patched:', '179.198.105.167' in p.read_text())
+          PYEOF4
           echo '--- applied Huracan adaptations ---'
           if [ -f gradle.properties ]; then sed -i '/^org.gradle.jvmargs=/d;/^org.gradle.workers.max=/d' gradle.properties; fi
           printf '\norg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8\norg.gradle.workers.max=2\n' >> gradle.properties
