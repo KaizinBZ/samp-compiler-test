@@ -106,7 +106,7 @@ jobs:
           chmod +x ./gradlew 2>/dev/null || true
           printf 'sdk.dir=%s\n' "${ANDROID_HOME:-/usr/local/lib/android/sdk}" > local.properties
           grep -q 'appName' app/src/main/AndroidManifest.xml && sed -i "s/\${appName}/Huracan/g" app/src/main/AndroidManifest.xml || true
-          sed -i 's|Entity/Vehicle/vehicle.h|Entity/Vehicle/Vehicle.h|g' app/src/main/cpp/multiplayer/game/VisibilityPlugins.h 2>/dev/null || true
+          grep -rl 'Entity/Vehicle/vehicle.h' app/src/main/cpp 2>/dev/null | xargs -r sed -i 's|Entity/Vehicle/vehicle.h|Entity/Vehicle/Vehicle.h|g'
           if [ -f gradle.properties ]; then sed -i '/^org.gradle.jvmargs=/d;/^org.gradle.workers.max=/d' gradle.properties; fi
           printf '\norg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8\norg.gradle.workers.max=2\n' >> gradle.properties
           if [ -f ./gradlew ]; then ./gradlew assembleDebug --no-daemon --max-workers=2 --stacktrace; else gradle assembleDebug --no-daemon --max-workers=2 --stacktrace; fi
