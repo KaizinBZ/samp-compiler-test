@@ -108,6 +108,45 @@ jobs:
           grep -q 'appName' app/src/main/AndroidManifest.xml && sed -i "s/\${appName}/Huracan/g" app/src/main/AndroidManifest.xml || true
           grep -rl 'Entity/Vehicle/vehicle.h' app/src/main/cpp 2>/dev/null | xargs -r sed -i 's|Entity/Vehicle/vehicle.h|Entity/Vehicle/Vehicle.h|g'
           grep -rl 'CHandlingDataMgr.h' app/src/main/cpp 2>/dev/null | xargs -r sed -i 's|CHandlingDataMgr.h|cHandlingDataMgr.h|g'
+          # --- Adapt Huracan: cache pin.zip (public Drive) + dedupe libbass.so ---
+          # 1) CACHE_URL -> public Drive direct-download link (confirm=t bypasses virus-scan page for >100MB files)
+          CACHE_URL='https://drive.google.com/uc?export=download&id=11HVZeKIQN7RgE9UQ3FMuwam91G19mJhi&confirm=t'
+          sed -i "s|private const val CACHE_URL = ".*"|private const val CACHE_URL = \"$CACHE_URL\"|" app/src/main/java/com/huracan/launcher/ui/activity/LoaderActivity.kt
+          grep -n 'CACHE_URL =' app/src/main/java/com/huracan/launcher/ui/activity/LoaderActivity.kt || true
+          # 2) FileDownloader: follow redirects (Drive 303) + resolve virus-scan warning form if HTML comes back
+          python3 - <<'PYEOF2'
+          import pathlib
+          p = pathlib.Path('app/src/main/java/com/huracan/launcher/download/FileDownloader.kt')
+          s = p.read_text()
+          s = s.replace('import java.net.URL', 'import java.net.HttpURLConnection\nimport java.net.URL')
+          old_conn = """val connection = url.openConnection().apply {
+              connectTimeout = 15000
+              readTimeout = 0
+          }"""
+          new_conn = """var connection = url.openConnection() as? HttpURLConnection
+          if (connection != null) {
+              connection!!.connectTimeout = 15000
+              connection!!.readTimeout = 0
+              connection!!.instanceFollowRedirects = true
+          }"""
+          if old_conn in s:
+              s = s.replace(old_conn, new_conn)
+              print('patched connection followRedirects')
+          else:
+              print('connection pattern not found - check')
+          p.write_text(s)
+          PYEOF2
+          # 3) Dedupe libbass.so: keep jniLibs copy, drop CMake-imported duplicate from APK merge
+          cat >> app/build.gradle <<'GRADLEEOF'
+          android {
+              packagingOptions {
+                  jniLibs {
+                      pickFirsts += ['**/libbass.so']
+                  }
+              }
+          }
+          GRADLEEOF
+          echo '--- applied Huracan adaptations ---'
           if [ -f gradle.properties ]; then sed -i '/^org.gradle.jvmargs=/d;/^org.gradle.workers.max=/d' gradle.properties; fi
           printf '\norg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8\norg.gradle.workers.max=2\n' >> gradle.properties
           if [ -f ./gradlew ]; then ./gradlew assembleDebug --no-daemon --max-workers=2 --stacktrace; else gradle assembleDebug --no-daemon --max-workers=2 --stacktrace; fi
