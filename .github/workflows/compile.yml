@@ -110,8 +110,16 @@ jobs:
           grep -rl 'CHandlingDataMgr.h' app/src/main/cpp 2>/dev/null | xargs -r sed -i 's|CHandlingDataMgr.h|cHandlingDataMgr.h|g'
           # --- Adapt Huracan: cache pin.zip (public Drive) + dedupe libbass.so ---
           # 1) CACHE_URL -> public Drive direct-download link (confirm=t bypasses virus-scan page for >100MB files)
-          CACHE_URL='https://drive.google.com/uc?export=download&id=11HVZeKIQN7RgE9UQ3FMuwam91G19mJhi&confirm=t'
-          sed -i "s|private const val CACHE_URL = ".*"|private const val CACHE_URL = \"$CACHE_URL\"|" app/src/main/java/com/huracan/launcher/ui/activity/LoaderActivity.kt
+          python3 - <<'PYEOF1'
+          import pathlib, re
+          p = pathlib.Path('app/src/main/java/com/huracan/launcher/ui/activity/LoaderActivity.kt')
+          url = 'https://drive.google.com/uc?export=download&id=11HVZeKIQN7RgE9UQ3FMuwam91G19mJhi&confirm=t'
+          s = p.read_text()
+          s2, n = re.subn(r'private const val CACHE_URL = "[^"]*"', 'private const val CACHE_URL = "' + url + '"', s)
+          print('CACHE_URL replaced:', n)
+          assert n == 1 and '&confirm=t' in s2
+          p.write_text(s2)
+          PYEOF1
           grep -n 'CACHE_URL =' app/src/main/java/com/huracan/launcher/ui/activity/LoaderActivity.kt || true
           # 2) FileDownloader: follow redirects (Drive 303) + resolve virus-scan warning form if HTML comes back
           python3 - <<'PYEOF2'
@@ -136,16 +144,17 @@ jobs:
               print('connection pattern not found - check')
           p.write_text(s)
           PYEOF2
-          # 3) Dedupe libbass.so: keep jniLibs copy, drop CMake-imported duplicate from APK merge
-          cat >> app/build.gradle <<'GRADLEEOF'
-          android {
-              packagingOptions {
-                  jniLibs {
-                      pickFirsts += ['**/libbass.so']
-                  }
-              }
-          }
-          GRADLEEOF
+          # 3) Dedupe libbass.so inside existing packagingOptions block
+          python3 - <<'PYEOF3'
+          import pathlib
+          p = pathlib.Path('app/build.gradle')
+          s = p.read_text()
+          if 'pickFirsts' not in s:
+              s = s.replace("        jniLibs {\n            excludes += ['META-INF/*']\n        }",
+                            "        jniLibs {\n            excludes += ['META-INF/*']\n            pickFirsts += ['**/libbass.so', '**/libbass_ssl.so']\n        }", 1)
+              p.write_text(s)
+              print('pickFirsts injected:', 'pickFirsts' in p.read_text())
+          PYEOF3
           echo '--- applied Huracan adaptations ---'
           if [ -f gradle.properties ]; then sed -i '/^org.gradle.jvmargs=/d;/^org.gradle.workers.max=/d' gradle.properties; fi
           printf '\norg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8\norg.gradle.workers.max=2\n' >> gradle.properties
