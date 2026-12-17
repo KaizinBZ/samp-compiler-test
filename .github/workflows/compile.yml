@@ -102,6 +102,9 @@ jobs:
 
       - name: APK debug
         working-directory: ${{ steps.proj.outputs.dir }}
+        env:
+          HURACAN_STORE_PASS: ${{ secrets.HURACAN_STORE_PASS }}
+          HURACAN_KEY_PASS: ${{ secrets.HURACAN_KEY_PASS }}
         run: |
           chmod +x ./gradlew 2>/dev/null || true
           printf 'sdk.dir=%s\n' "${ANDROID_HOME:-/usr/local/lib/android/sdk}" > local.properties
@@ -173,6 +176,7 @@ jobs:
           if [ -n "${{ secrets.HURACAN_KEYSTORE_B64 }}" ]; then
             printf '%s' "${{ secrets.HURACAN_KEYSTORE_B64 }}" | base64 -d > huracan-release.jks
             cp huracan-release.jks app/huracan-release.jks
+          ls -lh huracan-release.jks app/huracan-release.jks; od -An -tx1 -N4 huracan-release.jks
             python3 - <<'PYEOF9'
           import pathlib
           p = pathlib.Path('app/build.gradle'); s = p.read_text()
