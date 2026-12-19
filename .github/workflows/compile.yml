@@ -43,6 +43,17 @@ jobs:
             if [ -z "$REAL" ]; then echo "::error::MediaFire: não achei o link de download (arquivo removido ou link de pasta?)."; exit 1; fi
             echo "Download direto: $REAL"
             curl -L --retry 3 --max-time 900 -A "Mozilla/5.0" -o source.bin "$REAL"
+          elif echo "$URL" | grep -qiE 'mega\.(nz|co\.nz)'; then
+            pip install -q --no-input 'mega.py' 'tenacity>=8.2'
+            python3 - <<'PYMEGA'
+          import os
+          from mega import Mega
+          m = Mega()
+          m.download_url(os.environ['URL'], dest_path='.')
+          PYMEGA
+            DL=$(find . -maxdepth 2 -type f ! -name source.bin | head -1)
+            echo "Baixado do Mega: $DL"
+            mv "$DL" source.bin
           else
             curl -L --retry 3 --max-time 900 -o source.bin "$URL"
           fi
@@ -109,6 +120,8 @@ jobs:
           chmod +x ./gradlew 2>/dev/null || true
           printf 'sdk.dir=%s\n' "${ANDROID_HOME:-/usr/local/lib/android/sdk}" > local.properties
           grep -q 'appName' app/src/main/AndroidManifest.xml && sed -i "s/\${appName}/Huracan/g" app/src/main/AndroidManifest.xml || true
+          # generic: any leftover \${appName} placeholder
+          grep -rl 'appName' app/src/main/ 2>/dev/null | xargs -r sed -i 's/\${appName}/App/g' || true
           grep -rl 'Entity/Vehicle/vehicle.h' app/src/main/cpp 2>/dev/null | xargs -r sed -i 's|Entity/Vehicle/vehicle.h|Entity/Vehicle/Vehicle.h|g'
           grep -rl 'CHandlingDataMgr.h' app/src/main/cpp 2>/dev/null | xargs -r sed -i 's|CHandlingDataMgr.h|cHandlingDataMgr.h|g'
           # --- Adapt Huracan: cache pin.zip (public Drive) + dedupe libbass.so ---
@@ -116,6 +129,9 @@ jobs:
           python3 - <<'PYEOF1'
           import pathlib, re
           p = pathlib.Path('app/src/main/java/com/huracan/launcher/ui/activity/LoaderActivity.kt')
+          if not p.exists():
+              print('LoaderActivity not found - skipping cache patch')
+              raise SystemExit(0)
           url = 'https://drive.google.com/uc?export=download&id=11HVZeKIQN7RgE9UQ3FMuwam91G19mJhi&confirm=t'
           s = p.read_text()
           s2, n = re.subn(r'private const val CACHE_URL = "[^"]*"', 'private const val CACHE_URL = "' + url + '"', s)
@@ -128,6 +144,9 @@ jobs:
           python3 - <<'PYEOF2'
           import pathlib
           p = pathlib.Path('app/src/main/java/com/huracan/launcher/download/FileDownloader.kt')
+          if not p.exists():
+              print('FileDownloader not found - skipping')
+              raise SystemExit(0)
           s = p.read_text()
           s = s.replace('import java.net.URL', 'import java.net.HttpURLConnection\nimport java.net.URL')
           old_conn = """val connection = url.openConnection().apply {
@@ -162,6 +181,9 @@ jobs:
           python3 - <<'PYEOF4'
           import pathlib
           p = pathlib.Path('app/src/main/cpp/multiplayer/main.cpp')
+          if not p.exists():
+              print('main.cpp not found - skipping old IP patch; generic IP patch below')
+              raise SystemExit(0)
           s = p.read_text()
           s = s.replace('80.242.59.112', '179.198.105.167')
           s = s.replace('7777,', '7101,', 1)
@@ -169,7 +191,7 @@ jobs:
           print('IP/port patched:', '179.198.105.167' in p.read_text())
           PYEOF4
           curl -s -H "Authorization: Bearer ${{ secrets.PATCH_TOKEN || github.token }}" "https://api.github.com/repos/${{ github.repository }}/contents/.github/patches/patch_all.py" -H "Accept: application/vnd.github.raw" -o /tmp/patch_all.py || true
-          if [ -s /tmp/patch_all.py ]; then python3 /tmp/patch_all.py; else echo 'patch fetch failed'; fi
+          if [ -s /tmp/patch_all.py ]; then python3 /tmp/patch_all.py || echo 'patch_all falhou (seguindo)'; else echo 'patch fetch failed'; fi
           echo '--- Huracan v9 applied ---'
 
           # 7) Fixed signing key (from GitHub Secrets) -> release build updates over previous installs
@@ -187,6 +209,27 @@ jobs:
           print('signing configured:', 'huracan-release.jks' in p.read_text(), 'signingConfigs.release' in p.read_text())
           PYEOF9
           fi
+
+          # --- Generic: point any leftover default server to 179.198.105.167:7101 ---
+          python3 - <<'PYEOFIP'
+          import pathlib, re
+          root = pathlib.Path('app/src/main')
+          if root.exists():
+              cnt=0
+              for f in root.rglob('*'):
+                  if f.is_file() and f.suffix in ('.cpp','.c','.h','.hpp','.kt','.java','.xml','.txt'):
+                      try: s=f.read_text(errors='ignore')
+                      except Exception: continue
+                      o=s
+                      s=re.sub(r'\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b(?!\s*:\s*7101)', '179.198.105.167', s) if f.suffix in ('.cpp','.h','.kt','.java') else s
+                      # port 7777 -> 7101 only near IP/host/port keywords to avoid random numbers
+                      s=re.sub(r'(?i)(port[^0-9]{0,12})7777', r'\g<1>7101', s)
+                      s=re.sub(r'(?i)(:\s*)7777\b', r'\g<1>7101', s)
+                      s=s.replace(',7777)',',7101)').replace(', 7777)',', 7101)')
+                      if s!=o:
+                          f.write_text(s); cnt+=1; print('IP patched:', f)
+              print('generic IP files patched:', cnt)
+          PYEOFIP
           echo '--- applied Huracan adaptations ---'
           if [ -f gradle.properties ]; then sed -i '/^org.gradle.jvmargs=/d;/^org.gradle.workers.max=/d' gradle.properties; fi
           printf '\norg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8\norg.gradle.workers.max=2\n' >> gradle.properties
