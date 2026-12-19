@@ -304,6 +304,22 @@ jobs:
             (cd "$FD" && flutter build apk --release)
           fi
 
+      - name: Verificar assinatura/IP e enviar ao Gofile
+        working-directory: ${{ steps.proj.outputs.dir }}
+        run: |
+          APK=$(find . -path '*outputs/apk/release/*.apk' -type f | head -1)
+          [ -z "$APK" ] && APK=$(find . -name '*.apk' -type f | head -1)
+          echo "APK final: $APK"; ls -lh "$APK"
+          APKSIGNER=$(find ${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools -name apksigner -type f 2>/dev/null | sort | tail -1)
+          if [ -n "$APKSIGNER" ]; then "$APKSIGNER" verify --print-certs "$APK"; else echo "apksigner nao encontrado"; fi
+          echo "--- IP nas libs ---"
+          mkdir -p /tmp/apkcheck && unzip -oq "$APK" 'lib/*' -d /tmp/apkcheck 2>/dev/null || echo "unzip lib falhou"
+          grep -rl '179.198.105.167' /tmp/apkcheck/lib 2>/dev/null | head -5 || echo "IP nao achado nas libs"
+          echo "--- Enviando ao Gofile ---"
+          curl -s -F "file=@$APK" https://store1.gofile.io/contents/uploadfile | tee /tmp/gofile.json
+          echo ""
+          python3 -c "import json; d=json.load(open('/tmp/gofile.json')); print('GOFILE_LINK:', d.get('data',{}).get('downloadPage',''))"
+
       - name: Entregar APK
         uses: actions/upload-artifact@v4
         with:
