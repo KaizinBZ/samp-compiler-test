@@ -214,7 +214,7 @@ jobs:
           import pathlib, re
           for gp in pathlib.Path('.').rglob('build.gradle'):
               if 'build' in gp.parts: continue
-              if 'flutter_phone' not in gp.parts and 'android' not in gp.parts: continue
+              if 'flutter_phone' not in gp.parts and 'android' not in gp.parts and not (gp.parent.name == 'app'): continue
               s = gp.read_text(errors='ignore')
               if 'android {' not in s and 'android{' not in s: continue
               if 'com.android.application' not in s and 'applicationId' not in s: continue
@@ -234,7 +234,7 @@ jobs:
               if s != orig:
                   gp.write_text(s); print('signing injected into', gp)
           print('--- signing dump ---')
-          for ln in s.splitlines():
+          for ln in (s if 's' in locals() else '').splitlines():
               if 'signingConfig' in ln or 'buildTypes' in ln or 'release {' in ln or 'storeFile' in ln: print('GRADLE>>', ln.strip())
           print('signing done')
           PYEOF9
