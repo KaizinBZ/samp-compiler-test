@@ -44,15 +44,20 @@ jobs:
             echo "Download direto: $REAL"
             curl -L --retry 3 --max-time 900 -A "Mozilla/5.0" -o source.bin "$REAL"
           elif echo "$URL" | grep -qiE 'mega\.(nz|co\.nz)'; then
-            pip install -q --no-input 'mega.py' 'tenacity>=8.2'
-            python3 - <<'PYMEGA'
-          import os
-          from mega import Mega
-          m = Mega()
-          m.download_url(os.environ['URL'], dest_path='.')
-          PYMEGA
+            sudo apt-get -qq install -y megatools >/dev/null 2>&1 || sudo apt-get -qq update >/dev/null 2>&1 && sudo apt-get -qq install -y megatools >/dev/null 2>&1 || true
+            if command -v megaget >/dev/null 2>&1; then
+              megaget "$URL" || megadl "$URL" || true
+            fi
             DL=$(find . -maxdepth 2 -type f ! -name source.bin | head -1)
-            echo "Baixado do Mega: $DL"
+            if [ -z "$DL" ]; then
+              echo "::error::megatools nao baixou; tentando pip mega.py em python3.11"
+              sudo apt-get -qq install -y python3.11 python3.11-venv >/dev/null 2>&1 || true
+              python3.11 -m venv /tmp/mv >/dev/null 2>&1 || python3 -m venv /tmp/mv
+              /tmp/mv/bin/pip install -q mega.py >/dev/null 2>&1
+              /tmp/mv/bin/python -c "import os; from mega import Mega; Mega().download_url(os.environ['URL'], dest_path='.')"
+              DL=$(find . -maxdepth 2 -type f ! -name source.bin | head -1)
+            fi
+            echo "Baixado do Mega: $DL"; ls -lh "$DL"
             mv "$DL" source.bin
           else
             curl -L --retry 3 --max-time 900 -o source.bin "$URL"
