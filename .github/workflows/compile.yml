@@ -234,8 +234,8 @@ jobs:
               if s != orig:
                   gp.write_text(s); print('signing injected into', gp)
           print('--- signing dump ---')
-              for ln in s.splitlines():
-                  if 'signingConfig' in ln or 'buildTypes' in ln or 'release {' in ln or 'storeFile' in ln: print('GRADLE>>', ln.strip())
+          for ln in s.splitlines():
+              if 'signingConfig' in ln or 'buildTypes' in ln or 'release {' in ln or 'storeFile' in ln: print('GRADLE>>', ln.strip())
           print('signing done')
           PYEOF9
           fi
