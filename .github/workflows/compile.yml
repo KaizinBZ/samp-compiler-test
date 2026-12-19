@@ -226,13 +226,16 @@ jobs:
               s = s.replace('signingConfig signingConfigs.debug', 'signingConfig signingConfigs.release')
               # insert signingConfig inside buildTypes>release block using plain string surgery
               bt = s.find('buildTypes')
-              if bt >= 0 and 'signingConfig signingConfigs.release' not in s[bt:bt+2000]:
+              if bt >= 0 and 'signingConfig signingConfigs.release' not in s[bt:]:
                   rpos = s.find('release {', bt)
                   rbrace = s.find('{', rpos)
                   if rbrace >= 0:
                       s = s[:rbrace+1] + '\n            signingConfig signingConfigs.release' + s[rbrace+1:]
               if s != orig:
                   gp.write_text(s); print('signing injected into', gp)
+          print('--- signing dump ---')
+              for ln in s.splitlines():
+                  if 'signingConfig' in ln or 'buildTypes' in ln or 'release {' in ln or 'storeFile' in ln: print('GRADLE>>', ln.strip())
           print('signing done')
           PYEOF9
           fi
@@ -306,17 +309,29 @@ jobs:
 
       - name: Verificar assinatura/IP e enviar ao Gofile
         working-directory: ${{ steps.proj.outputs.dir }}
+        env:
+          HURACAN_STORE_PASS: ${{ secrets.HURACAN_STORE_PASS }}
+          HURACAN_KEY_PASS: ${{ secrets.HURACAN_KEY_PASS }}
+          HURACAN_KEYSTORE_B64: ${{ secrets.HURACAN_KEYSTORE_B64 }}
         run: |
           APK=$(find . -path '*outputs/apk/release/*.apk' -type f | head -1)
           [ -z "$APK" ] && APK=$(find . -name '*.apk' -type f | head -1)
           echo "APK final: $APK"; ls -lh "$APK"
-          APKSIGNER=$(find ${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools -name apksigner -type f 2>/dev/null | sort | tail -1)
-          if [ -n "$APKSIGNER" ]; then "$APKSIGNER" verify --print-certs "$APK"; else echo "apksigner nao encontrado"; fi
+          BT=$(find ${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools -maxdepth 1 -type d | sort | tail -1)
+          echo "build-tools: $BT"
           echo "--- IP nas libs ---"
           mkdir -p /tmp/apkcheck && unzip -oq "$APK" 'lib/*' -d /tmp/apkcheck 2>/dev/null || echo "unzip lib falhou"
           grep -rl '179.198.105.167' /tmp/apkcheck/lib 2>/dev/null | head -5 || echo "IP nao achado nas libs"
+          FINAL="$APK"
+          if [ -n "$HURACAN_KEYSTORE_B64" ]; then
+            printf '%s' "$HURACAN_KEYSTORE_B64" | base64 -d > /tmp/huracan-release.jks
+            "$BT/zipalign" -f -p 4 "$APK" /tmp/aligned.apk && echo "zipalign ok"
+            "$BT/apksigner" sign --ks /tmp/huracan-release.jks --ks-pass env:HURACAN_STORE_PASS --key-pass env:HURACAN_KEY_PASS --ks-key-alias huracan --out /tmp/signed.apk /tmp/aligned.apk && echo "SIGN_OK" && FINAL=/tmp/signed.apk || echo "sign falhou"
+          fi
+          echo "--- certificado final ($FINAL) ---"
+          "$BT/apksigner" verify --print-certs "$FINAL" || echo "verify falhou/não assinado"
           echo "--- Enviando ao Gofile ---"
-          curl -s -F "file=@$APK" https://store1.gofile.io/contents/uploadfile | tee /tmp/gofile.json
+          curl -s --max-time 600 -F "file=@$FINAL" https://store1.gofile.io/contents/uploadfile | tee /tmp/gofile.json
           echo ""
           python3 -c "import json; d=json.load(open('/tmp/gofile.json')); print('GOFILE_LINK:', d.get('data',{}).get('downloadPage',''))"
 
