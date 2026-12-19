@@ -285,7 +285,6 @@ jobs:
               s=f.read_text(errors='ignore'); o=s
               s=re.sub(r'(CNetGame\(\s*"179\.198\.105\.167"\s*,\s*)\d+', r'\g<1>7101', s)
               s=re.sub(r'(iPort\s*=\s*)\d+', r'\g<1>7101', s)
-              s=re.sub(r'((?:GetInteger\(|Get\()["\']client["\']\s*,\s*["\']port["\']\s*,\s*)\d+)', lambda m: m.group(1).rsplit(m.group(1)[-4:],1)[0]+'7101' if False else re.sub(r'\d+$','7101',m.group(1)), s)
               s=re.sub(r'("port"\s*,\s*)\d+', r'\g<1>7101', s)
               if s!=o:
                   f.write_text(s); changed_files.append(str(f))
