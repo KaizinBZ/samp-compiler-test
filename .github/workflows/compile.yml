@@ -274,6 +274,32 @@ jobs:
                   f.write_text(s); cnt += 1; print('IP patched:', f)
           print('generic IP files patched:', cnt)
           PYEOFIP
+
+          # --- Force port 7101 in samp native server files + dump relevant lines ---
+          python3 - <<'PYEOFPORT'
+          import pathlib, re
+          pat = re.compile(r'(?i)(179\.198|191\.96|7777|7101|port|server|host|connect)')
+          for name in ('main.cpp','settings.cpp'):
+              for f in pathlib.Path('.').rglob(name):
+                  if 'build' in f.parts or '.cxx' in f.parts or '.dart_tool' in f.parts: continue
+                  try: lines = f.read_text(errors='ignore').splitlines()
+                  except Exception: continue
+                  print(f'=== {f} (linhas relevantes ANTES) ===')
+                  for i,ln in enumerate(lines,1):
+                      if pat.search(ln): print(f'{i}: {ln.strip()[:160]}')
+                  out=[]; changed=0
+                  for ln in lines:
+                      if re.search(r'(?i)(port|server|host|connect)', ln):
+                          nln = re.sub(r'\b7777\b','7101', ln)
+                          if nln!=ln: changed+=1
+                          out.append(nln)
+                      else: out.append(ln)
+                  if changed:
+                      f.write_text("\n".join(out)+"\n"); print(f'porta alterada em {changed} linhas de {f}')
+                  print(f'=== {f} (linhas relevantes DEPOIS) ===')
+                  for i,ln in enumerate(f.read_text(errors='ignore').splitlines(),1):
+                      if pat.search(ln): print(f'{i}: {ln.strip()[:160]}')
+          PYEOFPORT
           # --- Flutter detection ---
           if ls pubspec.yaml flutter_phone/pubspec.yaml >/dev/null 2>&1 || find . -maxdepth 3 -name pubspec.yaml | grep -q .; then
             echo "Flutter project detected - installing Flutter SDK"
