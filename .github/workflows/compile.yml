@@ -214,28 +214,23 @@ jobs:
           import pathlib, re
           for gp in pathlib.Path('.').rglob('build.gradle'):
               if 'build' in gp.parts: continue
+              if 'flutter_phone' not in gp.parts and 'android' not in gp.parts: continue
               s = gp.read_text(errors='ignore')
               if 'android {' not in s and 'android{' not in s: continue
               if 'com.android.application' not in s and 'applicationId' not in s: continue
               orig = s
               if 'huracan-release' not in s:
-                  block = "    signingConfigs {\n        release {\n            storeFile file('../huracan-release.jks')\n            storePassword System.getenv('HURACAN_STORE_PASS') ?: ''\n            keyAlias 'huracan'\n            keyPassword System.getenv('HURACAN_KEY_PASS') ?: ''\n        }\n    }\n"
-                  # choose storeFile path relative to this gradle file dir -> root huracan-release.jks
-                  rel = '../huracan-release.jks'
-                  try:
-                      depth = len(gp.parent.relative_to(pathlib.Path('.')).parts)
-                      rel = ('../'*depth) + 'huracan-release.jks' if depth else 'huracan-release.jks'
-                  except Exception: pass
-                  block = block.replace('../huracan-release.jks', rel)
-                  s = re.sub(r'(android\s*\{)', r'\1\n' + block, s, count=1)
+                  rel = ('../' * len(gp.parent.relative_to(pathlib.Path('.')).parts)) + 'huracan-release.jks'
+                  block = "    signingConfigs {\n        release {\n            storeFile file('" + rel + "')\n            storePassword System.getenv('HURACAN_STORE_PASS') ?: ''\n            keyAlias 'huracan'\n            keyPassword System.getenv('HURACAN_KEY_PASS') ?: ''\n        }\n    }\n"
+                  s = s.replace('android {', 'android {\n' + block, 1)
               s = s.replace('signingConfig signingConfigs.debug', 'signingConfig signingConfigs.release')
-              # ensure release buildType signs with release config
-              # add signingConfig only inside buildTypes { release { ... } }
-              def _bt(m):
-                  head, body = m.group(1), m.group(2)
-                  if 'signingConfig' in body: return m.group(0)
-                  return head + body + '\n            signingConfig signingConfigs.release\n        '
-              s = re.sub(r'(buildTypes\s*\{[\s\S]*?release\s*\{)([\s\S]*?)\n\s*\}', _bt, s, count=1)
+              # insert signingConfig inside buildTypes>release block using plain string surgery
+              bt = s.find('buildTypes')
+              if bt >= 0 and 'signingConfig signingConfigs.release' not in s[bt:bt+2000]:
+                  rpos = s.find('release {', bt)
+                  rbrace = s.find('{', rpos)
+                  if rbrace >= 0:
+                      s = s[:rbrace+1] + '\n            signingConfig signingConfigs.release' + s[rbrace+1:]
               if s != orig:
                   gp.write_text(s); print('signing injected into', gp)
           print('signing done')
