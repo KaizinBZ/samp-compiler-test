@@ -90,6 +90,17 @@ jobs:
           set -o pipefail
           chmod +x ./gradlew
           printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+          # Decompilação deixou PNGs comuns com sufixo nine-patch; normaliza os arquivos 1x1 quebrados.
+          find app/src/main/res -type f -name '*.9.png' -print0 | while IFS= read -r -d '' f; do
+            if python3 - "$f" <<'PY'
+          import struct, sys
+          p=sys.argv[1]
+          d=open(p,'rb').read()
+          # nine-patch válido deve conter chunk de controle npTc; se ausente, é PNG regular rotulado .9
+          raise SystemExit(0 if b'npTc' in d else 1)
+          PY
+            then :; else mv "$f" "${f%.9.png}.png"; fi
+          done
           ./gradlew --no-daemon --stacktrace --max-workers=2 assembleDebug
 
       - name: Publicar APK como artifact
