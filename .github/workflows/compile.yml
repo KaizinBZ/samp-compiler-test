@@ -4,12 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       source_url:
-        description: 'Link do projeto (.zip / .rar)'
+        description: 'Link direto do ZIP do projeto'
         required: true
+        type: string
       password:
-        description: 'Senha do arquivo (opcional)'
+        description: 'Senha (não usada para ZIP aberto)'
         required: false
         default: ''
+        type: string
 
 permissions:
   contents: read
@@ -17,352 +19,74 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
-      - name: Extrair source
+      - name: Baixar e validar source
         env:
           URL: ${{ inputs.source_url }}
-          PW: ${{ inputs.password }}
         run: |
-          set -o pipefail
-          mkdir -p /tmp/src && cd /tmp/src
-          sudo apt-get -qq update >/dev/null 2>&1 || true
-          sudo apt-get -qq install -y p7zip-full unrar-free >/dev/null 2>&1 || true
-
-          echo "URL recebida: $URL"
-
-          if echo "$URL" | grep -qi 'drive.google.com'; then
-            pip install -q --no-input gdown
-            gdown --fuzzy "$URL" -O source.bin || gdown "$URL" -O source.bin
-          elif echo "$URL" | grep -qi 'mediafire.com'; then
-            PAGE=$(curl -sL -A "Mozilla/5.0" "$URL")
-            REAL=$(printf '%s' "$PAGE" | grep -oE 'https://download[0-9]*\.mediafire\.com/[^"]+' | head -1)
-            if [ -z "$REAL" ]; then
-              REAL=$(printf '%s' "$PAGE" | grep -oE 'href="[^"]*mediafire[^"]*"' | head -1 | sed 's/href="//;s/"$//')
-            fi
-            if [ -z "$REAL" ]; then echo "::error::MediaFire: não achei o link de download (arquivo removido ou link de pasta?)."; exit 1; fi
-            echo "Download direto: $REAL"
-            curl -L --retry 3 --max-time 900 -A "Mozilla/5.0" -o source.bin "$REAL"
-          elif echo "$URL" | grep -qiE 'mega\.(nz|co\.nz)'; then
-            sudo apt-get -qq install -y megatools >/dev/null 2>&1 || sudo apt-get -qq update >/dev/null 2>&1 && sudo apt-get -qq install -y megatools >/dev/null 2>&1 || true
-            if command -v megaget >/dev/null 2>&1; then
-              megaget "$URL" || megadl "$URL" || true
-            fi
-            DL=$(find . -maxdepth 2 -type f ! -name source.bin | head -1)
-            if [ -z "$DL" ]; then
-              echo "::error::megatools nao baixou; tentando pip mega.py em python3.11"
-              sudo apt-get -qq install -y python3.11 python3.11-venv >/dev/null 2>&1 || true
-              python3.11 -m venv /tmp/mv >/dev/null 2>&1 || python3 -m venv /tmp/mv
-              /tmp/mv/bin/pip install -q mega.py >/dev/null 2>&1
-              /tmp/mv/bin/python -c "import os; from mega import Mega; Mega().download_url(os.environ['URL'], dest_path='.')"
-              DL=$(find . -maxdepth 2 -type f ! -name source.bin | head -1)
-            fi
-            echo "Baixado do Mega: $DL"; ls -lh "$DL"
-            mv "$DL" source.bin
-          else
-            curl -L --retry 3 --max-time 900 -o source.bin "$URL"
-          fi
-
-          echo "--- arquivo baixado ---"
-          ls -lh source.bin
-          file source.bin || true
-          TAM=$(stat -c%s source.bin 2>/dev/null || echo 0)
-          if [ "$TAM" -lt 200 ]; then echo "::error::Download muito pequeno (${TAM} bytes). Link inválido ou privado."; head -c 300 source.bin; exit 1; fi
-          if head -c 400 source.bin | grep -qi '<html\|<!DOCTYPE'; then
-            echo "::error::O link devolveu uma página HTML, não o arquivo. Use link direto de download."
-            head -c 300 source.bin; exit 1
-          fi
-
-          echo "--- extraindo ---"
-          EXTRAIU=0
-          if 7z l source.bin >/dev/null 2>&1; then
-            if [ -n "$PW" ]; then
-              7z x -y -p"$PW" source.bin -o. >/dev/null 2>&1 && EXTRAIU=1 || EXTRAIU=0
-            else
-              7z x -y source.bin -o. >/dev/null 2>&1 && EXTRAIU=1 || EXTRAIU=0
-            fi
-            if [ "$EXTRAIU" = "0" ] && [ -n "$PW" ]; then
-              7z x -y source.bin -o. >/dev/null 2>&1 && EXTRAIU=1
-            fi
-          elif tar -tf source.bin >/dev/null 2>&1; then
-            tar -xf source.bin && EXTRAIU=1
-          fi
-          if [ "$EXTRAIU" = "0" ]; then
-            echo "::error::Não consegui extrair. Formato não suportado ou senha incorreta."
-            file source.bin; exit 1
-          fi
-
-          echo "--- conteudo extraido ---"
-          find . -maxdepth 3 -not -path '*/\.git/*' | head -50
-          if [ -z "$(find . -name build.gradle -o -name 'build.gradle.kts' -o -name settings.gradle | head -1)" ]; then
-            echo "::error::Extraiu, mas não achei build.gradle/settings.gradle (isso não parece um projeto Android)."
-            exit 1
-          fi
-
-      - name: Verificação
-        id: proj
-        run: |
-          FILE=""
-          for cand in $(find /tmp/src -name build.gradle -not -path "*/flutter_phone/*" -not -path "*/.android/*" -not -path "*/build/*" | sort); do
-            if grep -q "com.android.application\|applicationId" "$cand" 2>/dev/null; then FILE="$cand"; break; fi
-          done
-          [ -z "$FILE" ] && FILE=$(find /tmp/src -name settings.gradle -not -path "*/flutter_phone/*" -not -path "*/.android/*" | head -1)
-          [ -z "$FILE" ] && FILE=$(find /tmp/src -name "build.gradle*" | head -1)
-          if [ -z "$FILE" ]; then echo "::error::build.gradle não encontrado."; exit 1; fi
-          DIR=$(dirname "$FILE")
-          if [ "$(basename "$DIR")" = "app" ] && { [ -f "$DIR/../settings.gradle" ] || [ -f "$DIR/../settings.gradle.kts" ] || [ -f "$DIR/../gradlew" ]; }; then DIR=$(dirname "$DIR"); fi
-          echo "dir=$DIR" >> $GITHUB_OUTPUT
-          echo "Projeto: $DIR"
-          ls -la "$DIR" | head -20
-          echo "ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          curl --fail --location --retry 4 --retry-all-errors --max-time 900 \
+            --output source.zip "$URL"
+          echo "Tamanho recebido: $(stat -c%s source.zip) bytes"
+          echo "Tipo recebido: $(file -b --mime-type source.zip)"
+          python3 - <<'PY'
+          import zipfile
+          p = 'source.zip'
+          with open(p, 'rb') as f:
+              sig = f.read(4)
+          if sig != b'PK\x03\x04':
+              raise SystemExit(f'Não é ZIP; assinatura recebida: {sig!r}')
+          with zipfile.ZipFile(p) as z:
+              bad = z.testzip()
+              if bad:
+                  raise SystemExit(f'CRC inválido: {bad}')
+              names = set(z.namelist())
+              required = {'project/settings.gradle', 'project/build.gradle', 'project/app/build.gradle', 'project/gradlew'}
+              missing = required - names
+              if missing:
+                  raise SystemExit(f'ZIP não tem a estrutura esperada: {sorted(missing)}')
+              print(f'ZIP válido: {len(names)} entradas; estrutura project/ confirmada')
+          PY
+          mkdir extracted
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile('source.zip') as z:
+              z.extractall('extracted')
+          PY
+          test -f extracted/project/gradlew
+          test -f extracted/project/app/build.gradle
+          echo "PROJECT_DIR=$RUNNER_TEMP/source/extracted/project" >> "$GITHUB_ENV"
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
 
-      - name: APK debug
-        working-directory: ${{ steps.proj.outputs.dir }}
-        env:
-          HURACAN_STORE_PASS: ${{ secrets.HURACAN_STORE_PASS }}
-          HURACAN_KEY_PASS: ${{ secrets.HURACAN_KEY_PASS }}
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Instalar SDK exigido pelo projeto
         run: |
-          chmod +x ./gradlew 2>/dev/null || true
-          printf 'sdk.dir=%s\n' "${ANDROID_HOME:-/usr/local/lib/android/sdk}" > local.properties
-          grep -q 'appName' app/src/main/AndroidManifest.xml && sed -i "s/\${appName}/Huracan/g" app/src/main/AndroidManifest.xml || true
-          # generic: any leftover \${appName} placeholder
-          grep -rl 'appName' app/src/main/ 2>/dev/null | xargs -r sed -i 's/\${appName}/App/g' || true
-          grep -rl 'Entity/Vehicle/vehicle.h' app/src/main/cpp 2>/dev/null | xargs -r sed -i 's|Entity/Vehicle/vehicle.h|Entity/Vehicle/Vehicle.h|g'
-          grep -rl 'CHandlingDataMgr.h' app/src/main/cpp 2>/dev/null | xargs -r sed -i 's|CHandlingDataMgr.h|cHandlingDataMgr.h|g'
-          # --- Adapt Huracan: cache pin.zip (public Drive) + dedupe libbass.so ---
-          # 1) CACHE_URL -> public Drive direct-download link (confirm=t bypasses virus-scan page for >100MB files)
-          python3 - <<'PYEOF1'
-          import pathlib, re
-          p = pathlib.Path('app/src/main/java/com/huracan/launcher/ui/activity/LoaderActivity.kt')
-          if not p.exists():
-              print('LoaderActivity not found - skipping cache patch')
-              raise SystemExit(0)
-          url = 'https://drive.google.com/uc?export=download&id=11HVZeKIQN7RgE9UQ3FMuwam91G19mJhi&confirm=t'
-          s = p.read_text()
-          s2, n = re.subn(r'private const val CACHE_URL = "[^"]*"', 'private const val CACHE_URL = "' + url + '"', s)
-          print('CACHE_URL replaced:', n)
-          assert n == 1 and '&confirm=t' in s2
-          p.write_text(s2)
-          PYEOF1
-          grep -n 'CACHE_URL =' app/src/main/java/com/huracan/launcher/ui/activity/LoaderActivity.kt || true
-          # 2) FileDownloader: follow redirects (Drive 303) + resolve virus-scan warning form if HTML comes back
-          python3 - <<'PYEOF2'
-          import pathlib
-          p = pathlib.Path('app/src/main/java/com/huracan/launcher/download/FileDownloader.kt')
-          if not p.exists():
-              print('FileDownloader not found - skipping')
-              raise SystemExit(0)  # guard
-          s = p.read_text()
-          s = s.replace('import java.net.URL', 'import java.net.HttpURLConnection\nimport java.net.URL')
-          old_conn = """val connection = url.openConnection().apply {
-              connectTimeout = 15000
-              readTimeout = 0
-          }"""
-          new_conn = """var connection = url.openConnection() as? HttpURLConnection
-          if (connection != null) {
-              connection!!.connectTimeout = 15000
-              connection!!.readTimeout = 0
-              connection!!.instanceFollowRedirects = true
-          }"""
-          if old_conn in s:
-              s = s.replace(old_conn, new_conn)
-              print('patched connection followRedirects')
-          else:
-              print('connection pattern not found - check')
-          p.write_text(s)
-          PYEOF2
-          # 3) Dedupe libbass.so inside existing packagingOptions block
-          python3 - <<'PYEOF3'
-          import pathlib
-          p = pathlib.Path('app/build.gradle')
-          s = p.read_text()
-          if 'pickFirsts' not in s:
-              s = s.replace("        jniLibs {\n            excludes += ['META-INF/*']\n        }",
-                            "        jniLibs {\n            excludes += ['META-INF/*']\n            pickFirsts += ['**/libbass.so', '**/libbass_ssl.so']\n        }", 1)
-              p.write_text(s)
-              print('pickFirsts injected:', 'pickFirsts' in p.read_text())
-          PYEOF3
-          # 4) Your server IP/port
-          python3 - <<'PYEOF4'
-          import pathlib
-          p = pathlib.Path('app/src/main/cpp/multiplayer/main.cpp')
-          if not p.exists():
-              print('main.cpp not found - skipping old IP patch; generic IP patch below')
-              raise SystemExit(0)
-          s = p.read_text()
-          s = s.replace('80.242.59.112', '179.198.105.167')
-          s = s.replace('7777,', '7101,', 1)
-          p.write_text(s)
-          print('IP/port patched:', '179.198.105.167' in p.read_text())
-          PYEOF4
-          curl -s -H "Authorization: Bearer ${{ secrets.PATCH_TOKEN || github.token }}" "https://api.github.com/repos/${{ github.repository }}/contents/.github/patches/patch_all.py" -H "Accept: application/vnd.github.raw" -o /tmp/patch_all.py || true
-          if [ -s /tmp/patch_all.py ]; then python3 /tmp/patch_all.py || echo 'patch_all falhou (seguindo)'; else echo 'patch fetch failed'; fi
-          echo '--- Huracan v9 applied ---'
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
 
-          # 7) Fixed signing key (from GitHub Secrets) -> release build updates over previous installs
-          if [ -n "${{ secrets.HURACAN_KEYSTORE_B64 }}" ]; then
-            printf '%s' "${{ secrets.HURACAN_KEYSTORE_B64 }}" | base64 -d > huracan-release.jks
-            cp huracan-release.jks app/huracan-release.jks 2>/dev/null || true
-            cp huracan-release.jks ./huracan-release.jks 2>/dev/null || true
-          ls -lh huracan-release.jks app/huracan-release.jks; od -An -tx1 -N4 huracan-release.jks
-            python3 - <<'PYEOF9'
-          import pathlib, re
-          for gp in pathlib.Path('.').rglob('build.gradle'):
-              if 'build' in gp.parts: continue
-              if 'flutter_phone' not in gp.parts and 'android' not in gp.parts and not (gp.parent.name == 'app'): continue
-              s = gp.read_text(errors='ignore')
-              if 'android {' not in s and 'android{' not in s: continue
-              if 'com.android.application' not in s and 'applicationId' not in s: continue
-              orig = s
-              if 'huracan-release' not in s:
-                  rel = ('../' * len(gp.parent.relative_to(pathlib.Path('.')).parts)) + 'huracan-release.jks'
-                  block = "    signingConfigs {\n        release {\n            storeFile file('" + rel + "')\n            storePassword System.getenv('HURACAN_STORE_PASS') ?: ''\n            keyAlias 'huracan'\n            keyPassword System.getenv('HURACAN_KEY_PASS') ?: ''\n        }\n    }\n"
-                  s = s.replace('android {', 'android {\n' + block, 1)
-              s = s.replace('signingConfig signingConfigs.debug', 'signingConfig signingConfigs.release')
-              # insert signingConfig inside buildTypes>release block using plain string surgery
-              bt = s.find('buildTypes')
-              if bt >= 0 and 'signingConfig signingConfigs.release' not in s[bt:]:
-                  rpos = s.find('release {', bt)
-                  rbrace = s.find('{', rpos)
-                  if rbrace >= 0:
-                      s = s[:rbrace+1] + '\n            signingConfig signingConfigs.release' + s[rbrace+1:]
-              if s != orig:
-                  gp.write_text(s); print('signing injected into', gp)
-          print('--- signing dump ---')
-          for ln in (s if 's' in locals() else '').splitlines():
-              if 'signingConfig' in ln or 'buildTypes' in ln or 'release {' in ln or 'storeFile' in ln: print('GRADLE>>', ln.strip())
-          print('signing done')
-          PYEOF9
-          fi
-
-
-          echo "--- searching IPs in source ---"
-          grep -rhoE '\b([0-9]{1,3}\.){3}[0-9]{1,3}(:[0-9]+)?\b' app/src lib flutter_phone/lib 2>/dev/null | sort | uniq -c | sort -rn | head -20 || true
-          grep -rn '7777' app/src lib flutter_phone/lib 2>/dev/null | head -20 || true
-          # --- Generic IP patch: replace real server IPs (skip broadcast/localhost/version strings) + 7777 port near host/port keywords ---
-          python3 - <<'PYEOFIP'
-          import pathlib, re
-          SKIP_IPS = {'255.255.255.255','0.0.0.0','127.0.0.1'}
-          EXT = ('.cpp','.c','.h','.hpp','.kt','.java','.dart','.json','.xml','.txt')
-          SKIPD = {'build','.cxx','.dart_tool','.git','.android'}
-          ip_re = re.compile(r'\b(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})\b')
-          cnt = 0
-          for f in pathlib.Path('.').rglob('*'):
-              if not f.is_file() or f.suffix not in EXT: continue
-              if any(p in SKIPD for p in f.parts): continue
-              if f.stat().st_size > 3_000_000: continue
-              try: s = f.read_text(errors='ignore')
-              except Exception: continue
-              o = s
-              def repl_ip(m):
-                  ip = m.group(1)
-                  parts = ip.split('.')
-                  if ip in SKIP_IPS: return ip
-                  if any(int(x) > 255 for x in parts): return ip
-                  if parts[0] in ('0','1','2','3'): return ip  # version-like (1.02.0.0 etc.)
-                  return '179.198.105.167'
-              s = ip_re.sub(repl_ip, s)
-              s = re.sub(r'(?i)(port[^0-9]{0,16})7777\b', r'\g<1>7101', s)
-              s = re.sub(r'(?i)(server[^\n]{0,40}:)7777\b', r'\g<1>7101', s)
-              s = re.sub(r'(179\.198\.105\.167[^0-9]{0,6})7777\b', r'\g<1>7101', s)
-              if s != o:
-                  f.write_text(s); cnt += 1; print('IP patched:', f)
-          print('generic IP files patched:', cnt)
-          PYEOFIP
-
-          # --- Force port 7101 (CNetGame hardcoded port + settings default) ---
-          python3 - <<'PYEOFPORT'
-          import pathlib, re
-          changed_files=[]
-          for f in pathlib.Path('.').rglob('*'):
-              if not f.is_file() or f.suffix not in ('.cpp','.h','.kt','.java','.dart'): continue
-              if any(p in f.parts for p in ('build','.cxx','.dart_tool')): continue
-              s=f.read_text(errors='ignore'); o=s
-              s=re.sub(r'(CNetGame\(\s*"179\.198\.105\.167"\s*,\s*)\d+', r'\g<1>7101', s)
-              s=re.sub(r'(iPort\s*=\s*)\d+', r'\g<1>7101', s)
-              s=re.sub(r'("port"\s*,\s*)\d+', r'\g<1>7101', s)
-              if s!=o:
-                  f.write_text(s); changed_files.append(str(f))
-          print('PORT7101 patched files:', changed_files)
-          for name in ('main.cpp','settings.cpp'):
-              for f in pathlib.Path('.').rglob(name):
-                  if 'build' in f.parts or '.cxx' in f.parts: continue
-                  print(f'=== {f} DEPOIS ===')
-                  for i,ln in enumerate(f.read_text(errors='ignore').splitlines(),1):
-                      if '7101' in ln or 'CNetGame(' in ln and 'new' in ln or 'iPort' in ln: print(f'{i}: {ln.strip()[:160]}')
-          PYEOFPORT
-          # --- Flutter detection ---
-          if ls pubspec.yaml flutter_phone/pubspec.yaml >/dev/null 2>&1 || find . -maxdepth 3 -name pubspec.yaml | grep -q .; then
-            echo "Flutter project detected - installing Flutter SDK"
-            if flutter --version >/dev/null 2>&1; then echo "flutter already present"; else
-              FLV=$(curl -s https://storage.googleapis.com/flutter_infra_release/releases/releases_linux.json | python3 -c "import sys,json; d=json.load(sys.stdin); h=d['current_release']['stable']; print([r['version'] for r in d['releases'] if r['hash']==h][0])")
-              echo "Downloading Flutter $FLV"
-              curl -sL -o /tmp/flutter.tar.xz "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLV}-stable.tar.xz"
-              tar -xf /tmp/flutter.tar.xz -C /tmp && echo "/tmp/flutter/bin" >> "$GITHUB_PATH"
-            fi
-            export PATH="/tmp/flutter/bin:$PATH"
-            flutter --version || true
-            for lp in $(find . -name local.properties); do printf 'flutter.sdk=/tmp/flutter\n' >> "$lp"; done
-            FDIR=""; [ -f pubspec.yaml ] && FDIR="."; [ -f flutter_phone/pubspec.yaml ] && FDIR="flutter_phone"
-            echo "FDIR=$FDIR"
-            find . -name local.properties -exec sh -c 'printf "flutter.sdk=/tmp/flutter\n" >> "$1"' _ {} \;
-            if [ -n "$FDIR" ]; then (cd "$FDIR" && flutter pub get || true); fi
-          fi
-          echo '--- applied Huracan adaptations ---'
-          if [ -f gradle.properties ]; then sed -i '/^org.gradle.jvmargs=/d;/^org.gradle.workers.max=/d' gradle.properties; fi
-          printf '\norg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8\norg.gradle.workers.max=2\n' >> gradle.properties
-          if [ -f huracan-release.jks ]; then BUILD_TASK=assembleRelease; else BUILD_TASK=assembleDebug; fi
-          echo "Build task: $BUILD_TASK"
-          find . -name local.properties -exec sh -c 'printf "flutter.sdk=/tmp/flutter\nsdk.dir=%s\n" "${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> "$1"' _ {} \; 2>/dev/null || true
-          export PATH="/tmp/flutter/bin:$PATH"
-          APK_OK=0
-          if [ -f ./gradlew ]; then
-            ./gradlew $BUILD_TASK --no-daemon --max-workers=2 --stacktrace && APK_OK=1 || echo "gradle falhou, tentando flutter..."
-          fi
-          if [ "$APK_OK" != "1" ] && { [ -f pubspec.yaml ] || [ -f flutter_phone/pubspec.yaml ]; }; then
-            FD="."; [ -f flutter_phone/pubspec.yaml ] && FD="flutter_phone"
-            (cd "$FD" && flutter build apk --release)
-          fi
-
-      - name: Verificar assinatura/IP e enviar ao Gofile
-        working-directory: ${{ steps.proj.outputs.dir }}
-        env:
-          HURACAN_STORE_PASS: ${{ secrets.HURACAN_STORE_PASS }}
-          HURACAN_KEY_PASS: ${{ secrets.HURACAN_KEY_PASS }}
-          HURACAN_KEYSTORE_B64: ${{ secrets.HURACAN_KEYSTORE_B64 }}
+      - name: Compilar APK debug
+        working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          APK=$(find . -path '*outputs/apk/release/*.apk' -type f | head -1)
-          [ -z "$APK" ] && APK=$(find . -name '*.apk' -type f | head -1)
-          echo "APK final: $APK"; ls -lh "$APK"
-          BT=$(find ${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools -maxdepth 1 -type d | sort | tail -1)
-          echo "build-tools: $BT"
-          echo "--- IP nas libs ---"
-          mkdir -p /tmp/apkcheck && unzip -oq "$APK" 'lib/*' -d /tmp/apkcheck 2>/dev/null || echo "unzip lib falhou"
-          grep -rl '179.198.105.167' /tmp/apkcheck/lib 2>/dev/null | head -5 || echo "IP nao achado nas libs"
-          FINAL="$APK"
-          if [ -n "$HURACAN_KEYSTORE_B64" ]; then
-            printf '%s' "$HURACAN_KEYSTORE_B64" | base64 -d > /tmp/huracan-release.jks
-            "$BT/zipalign" -f -p 4 "$APK" /tmp/aligned.apk && echo "zipalign ok"
-            "$BT/apksigner" sign --ks /tmp/huracan-release.jks --ks-pass env:HURACAN_STORE_PASS --key-pass env:HURACAN_KEY_PASS --ks-key-alias huracan --out /tmp/signed.apk /tmp/aligned.apk && echo "SIGN_OK" && FINAL=/tmp/signed.apk || echo "sign falhou"
-          fi
-          echo "--- certificado final ($FINAL) ---"
-          "$BT/apksigner" verify --print-certs "$FINAL" || echo "verify falhou/não assinado"
-          echo "--- Enviando ao Gofile ---"
-          curl -s --max-time 600 -F "file=@$FINAL" https://store1.gofile.io/contents/uploadfile | tee /tmp/gofile.json
-          echo ""
-          python3 -c "import json; d=json.load(open('/tmp/gofile.json')); print('GOFILE_LINK:', d.get('data',{}).get('downloadPage',''))"
+          set -o pipefail
+          chmod +x ./gradlew
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+          ./gradlew --no-daemon --stacktrace --max-workers=2 assembleDebug
 
-      - name: Entregar APK
+      - name: Publicar APK como artifact
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: apk-debug
-          path: |
-            ${{ steps.proj.outputs.dir }}/**/build/outputs/apk/debug/*.apk
-            ${{ steps.proj.outputs.dir }}/**/build/outputs/apk/release/*.apk
-          if-no-files-found: error
-          retention-days: 3
+          name: source-real-city-v2-apk-debug
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: warn
+          retention-days: 14
