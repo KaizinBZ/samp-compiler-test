@@ -84,10 +84,6 @@ jobs:
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
           echo "$SDK_ROOT/build-tools/35.0.0" >> "$GITHUB_PATH"
 
-      - name: Instalar SDK exigido pelo projeto
-        run: |
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
-
       - name: Compilar APK debug
         working-directory: ${{ runner.temp }}/source/extracted/project
         run: |
