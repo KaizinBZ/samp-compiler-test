@@ -28,8 +28,13 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/source"
           cd "$RUNNER_TEMP/source"
-          curl --fail --location --retry 4 --retry-all-errors --max-time 900 \
-            --output source.zip "$URL"
+          if [[ "$URL" == *drive.google.com* ]]; then
+            python3 -m pip install --user --quiet gdown
+            gdown --fuzzy "$URL" -O source.zip
+          else
+            curl --fail --location --retry 4 --retry-all-errors --max-time 900 \
+              --output source.zip "$URL"
+          fi
           echo "Tamanho recebido: $(stat -c%s source.zip) bytes"
           echo "Tipo recebido: $(file -b --mime-type source.zip)"
           python3 - <<'PY'
@@ -74,7 +79,7 @@ jobs:
           sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
 
       - name: Compilar APK debug
-        working-directory: ${{ env.PROJECT_DIR }}
+        working-directory: ${{ runner.temp }}/source/extracted/project
         run: |
           set -o pipefail
           chmod +x ./gradlew
@@ -86,6 +91,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: source-real-city-v2-apk-debug
-          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+          path: ${{ runner.temp }}/source/extracted/project/app/build/outputs/apk/debug/*.apk
           if-no-files-found: warn
           retention-days: 14
