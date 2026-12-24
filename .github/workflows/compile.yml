@@ -6,6 +6,7 @@ on:
       source_url:
         description: 'Link direto do ZIP do projeto'
         required: true
+        default: 'https://drive.google.com/uc?export=download&id=1V7IZOoun0bv8k6iPpKgkOGmw_JLVCjOn'
         type: string
       password:
         description: 'Senha (não usada para ZIP aberto)'
@@ -107,7 +108,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: source-real-city-v2-apk-debug
+          name: source-real-city-v4-apk-debug
           path: ${{ runner.temp }}/source/extracted/project/app/build/outputs/apk/debug/*.apk
           if-no-files-found: warn
           retention-days: 14
