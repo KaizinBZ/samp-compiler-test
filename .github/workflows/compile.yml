@@ -30,7 +30,8 @@ jobs:
           cd "$RUNNER_TEMP/source"
           if [[ "$URL" == *drive.google.com* ]]; then
             python3 -m pip install --user --quiet gdown
-            gdown --fuzzy "$URL" -O source.zip
+            FILE_ID=$(python3 -c 'import re,sys; m=re.search(r"/d/([A-Za-z0-9_-]+)", sys.argv[1]); print(m.group(1) if m else sys.argv[1])' "$URL")
+            gdown "$FILE_ID" -O source.zip
           else
             curl --fail --location --retry 4 --retry-all-errors --max-time 900 \
               --output source.zip "$URL"
